@@ -5,11 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>for you</title>
 <style>
+  :root { --sky: #161a3d; }
   html, body {
     margin: 0;
     height: 100%;
     overflow: hidden;
-    background: radial-gradient(ellipse at 50% 115%, #3a2656 0%, #1b1d45 42%, #0b1026 100%);
+    background: #0b1026;
+  }
+  #sky {
+    position: fixed;
+    inset: 0;
+    transition: opacity .6s ease;
   }
   #field {
     position: fixed;
@@ -22,26 +28,63 @@
     user-select: none;
     -webkit-user-select: none;
     cursor: crosshair;
+    transition: opacity .45s ease;
   }
+  .fading { opacity: 0; }
+
+  /* ---------- navigation ---------- */
+  #nav {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 5;
+    display: flex;
+    justify-content: safe center;
+    gap: 4px;
+    padding: 10px 12px 14px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 13px;
+    background: linear-gradient(#070a1acc 0%, #070a1a66 65%, transparent 100%);
+  }
+  #nav::-webkit-scrollbar { display: none; }
+  #nav a {
+    color: #ffffff8c;
+    text-decoration: none;
+    padding: 3px 4px;
+    border-radius: 4px;
+    transition: color .3s;
+    flex: none;
+  }
+  #nav a .glyph { margin-right: 6px; }
+  #nav a::before { content: "[ "; visibility: hidden; color: #ff9cc6; }
+  #nav a::after  { content: " ]"; visibility: hidden; color: #ff9cc6; }
+  #nav a:hover, #nav a:focus-visible { color: #fff; outline: none; }
+  #nav a.active { color: #ffe3ef; }
+  #nav a.active::before, #nav a.active::after { visibility: visible; }
+  #nav .sep { color: #ffffff33; flex: none; padding: 3px 0; }
+
   #hint {
     position: fixed;
     left: 0; right: 0; bottom: 10px;
     text-align: center;
     font: 12px ui-monospace, Menlo, Consolas, monospace;
-    color: #ffffff66;
+    color: #ffffff77;
     pointer-events: none;
     opacity: 0;
     transition: opacity 2s;
   }
+
+  /* ---------- envelope ---------- */
   #envelope {
     position: fixed;
     left: 50%;
-    top: 14%;
+    top: 16%;
+    z-index: 4;
     transform: translate(-50%, 0);
     margin: 0;
-    padding: 6px 10px;
     border: 0;
-    background: transparent;
     font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     font-size: 14px;
     line-height: 1.12;
@@ -53,9 +96,8 @@
     pointer-events: none;
     transition: opacity 2.5s ease;
     text-shadow: 0 0 10px #ff8fc855;
-    background: #141a3dee;
-    border-radius: 10px;
-    box-shadow: 0 0 40px 18px #141a3dee;
+    padding: 26px 46px;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--sky) 88%, transparent) 62%, transparent 100%);
   }
   #envelope.show { opacity: 1; pointer-events: auto; animation: bob 3.2s ease-in-out infinite; }
   #envelope:hover, #envelope:focus-visible { color: #fff; text-shadow: 0 0 14px #ff8fc8aa; outline: none; }
@@ -65,9 +107,12 @@
     0%, 100% { transform: translate(-50%, 0); }
     50% { transform: translate(-50%, -6px); }
   }
+
+  /* ---------- note card ---------- */
   #overlay {
     position: fixed;
     inset: 0;
+    z-index: 10;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -93,7 +138,6 @@
   #card .r { color: #ff4d6d; }
   #card .g { color: #6fcf6a; }
   #card .y { color: #ffd23f; }
-  #card .dim { color: #ffffff77; }
   #card .btn { color: #ffd6e7; cursor: pointer; }
   #card .btn:hover { color: #fff; text-decoration: underline; }
   #card .cursor { color: #ff9cc6; animation: blink 1s steps(1) infinite; }
@@ -103,7 +147,10 @@
 </head>
 <body>
 
+<div id="sky"></div>
 <pre id="field" aria-hidden="true"></pre>
+
+<nav id="nav" aria-label="Gardens"></nav>
 
 <button id="envelope" aria-label="Open your note"></button>
 
@@ -133,16 +180,115 @@ I wanted to make you something that keeps blooming, every time you open it.`,
 const NOTE_DELAY = 9;
 
 /* ===================================================================
-   Flower field
+   Flower types
+   Each has 3 head stages: bud -> opening -> full bloom.
+   Every line is centred on the stem. Spaces are transparent.
+   =================================================================== */
+const TYPES = {
+  daisy: { hMul: 1,
+    petals: ['#fffaf2', '#ffe3ef', '#fff1c9'], center: '#ffcf3f', centerChars: '@',
+    stages: [['o'], ['(@)'], [' o o ', 'o @ o', ' o o ']] },
+  cosmos: { hMul: 1.05,
+    petals: ['#ff8fc8', '#ff6fae', '#f7b2ff', '#ffc2e2'], center: '#ffd23f', centerChars: 'o',
+    stages: [['.'], ['*o*'], [' .*. ', '*(o)*', " '*' "]] },
+  tulip: { hMul: 0.9,
+    petals: ['#ff4d6d', '#ff7aa2', '#ffb703', '#ff8c42', '#c77dff'],
+    stages: [['o'], ['/^\\'], ['\\/V\\/', ' \\_/ ']] },
+  rose: { hMul: 0.95, leafy: true,
+    petals: ['#ff4d6d', '#ff5c8a', '#ff8fab', '#ff2e63'], center: '#ff9eb5', centerChars: '@',
+    stages: [['o'], ['(@)'], [' ,-. ', '((@))', " `-' "]] },
+  gardenRose: { hMul: 1, leafy: true,
+    petals: ['#ff2e63', '#ff4d6d', '#ff8fab', '#ffc2d1', '#fff0f3', '#ffb3c6'], center: '#ff7096', centerChars: '@',
+    stages: [['o'], ['(@)', " ` "], [' _,-._ ', '((@@@))', " `-.-' "]] },
+  rosebud: { hMul: 0.8, leafy: true,
+    petals: ['#e0115f', '#ff2e63', '#ff5c8a'], center: '#7ccf6a', centerChars: 'V',
+    stages: [['.'], ['o'], ['(@)', ' V ']] },
+  sunflower: { hMul: 1.45,
+    petals: ['#ffd60a', '#ffc300'], center: '#c47a32', centerChars: '(#)',
+    stages: [['o'], ['(#)'], ['\\\\|//', '-=(#)=-', '//|\\\\']] },
+  lavender: { hMul: 1.1, noLeaves: true, stems: ['#6f9a63', '#7fa874', '#5f8a58'],
+    petals: ['#a66bff', '#b388ff', '#9a5cf0', '#c39bff'], alt: '#dcbcff', altChars: ".8",
+    stages: [[':'], ['.', '%'], ['.', '%', '8', '%', '8']] },
+  lavenderBush: { hMul: 1, noLeaves: true, stems: ['#5f8a58', '#6f9a63'],
+    petals: ['#a66bff', '#b388ff', '#9a5cf0'], center: '#7444c9', centerChars: '%8', alt: '#e2c6ff', altChars: ".'",
+    stages: [['.:.'], ['.;:;.', ':%8%:'], ["' . ' .", '.;:;:;.', ';%8%8%;']] },
+  poppy: { hMul: 0.85,
+    petals: ['#ff5a1f', '#ff3d2e', '#ff7b00'], center: '#4a1f2e', centerChars: '*',
+    stages: [['o'], ['(*)'], [',_,_,', '(_*_)']] },
+  forgetMeNot: { hMul: 0.6,
+    petals: ['#7ec8ff', '#a0d8ff', '#8fb8ff'], center: '#ffe066', centerChars: '.',
+    stages: [['.'], ['o.o'], [' o.o ', 'o.o.o']] },
+  babysBreath: { hMul: 0.75,
+    petals: ['#ffffff', '#eef0ff'],
+    stages: [['.'], ['.:.'], ["' . '", ".:'.", ': . :']] },
+  lily: { hMul: 1.15, leafy: true,
+    petals: ['#ffffff', '#ffe3ef', '#ff9ec8', '#fff1c9', '#ffc2e2'], center: '#ff9f43', centerChars: ':',
+    stages: [['v'], ['\\|/', ' V '], ['\\ | /', ' \\:/ ', '  V  ']] },
+  tigerLily: { hMul: 1.2, leafy: true,
+    petals: ['#ff7a2a', '#ff8c3a', '#ff6a1a'], center: '#5a2410', centerChars: '.:',
+    stages: [['v'], ['\\|/', ' V '], ['\\ . /', ' \\:/ ', '  V  ']] },
+  stargazer: { hMul: 1.05, leafy: true,
+    petals: ['#ff5c9a', '#ff7ab0', '#e84a8a'], center: '#fff4f8', centerChars: '*',
+    stages: [['v'], ['\\|/'], ['.\\ /.', '-=*=-', " '/ \\'"]] },
+};
+
+/* ===================================================================
+   Skies
+   =================================================================== */
+const SKIES = {
+  night: { css: 'radial-gradient(ellipse at 50% 115%, #3a2656 0%, #1b1d45 42%, #0b1026 100%)',
+           bg: '#161a3d', stars: 1, moon: true, fireflies: 1 },
+  dusk: { css: 'radial-gradient(ellipse at 50% 112%, #7a2a52 0%, #3e1f4a 40%, #160f2a 100%)',
+          bg: '#2a1834', stars: 0.7, moon: true, fireflies: 0.8 },
+  twilight: { css: 'radial-gradient(ellipse at 50% 115%, #1f5a5e 0%, #153a4e 40%, #0a1626 100%)',
+              bg: '#12303c', stars: 0.9, moon: true, fireflies: 1.6 },
+  dawn: { css: 'radial-gradient(ellipse 130% 60% at 50% 46%, #c46a7e 0%, #5a3570 34%, #1c1a40 70%, #111432 100%)',
+          bg: '#2a2246', fade: 0.5, stars: 0.3, sun: 'horizon', sunColor: '#ffc2a8', fireflies: 0.2 },
+  sunset: { css: 'radial-gradient(ellipse 130% 55% at 50% 46%, #ff9a5a 0%, #c0506a 24%, #4e2a6e 54%, #160f2a 92%)',
+            bg: '#2e1d44', fade: 0.3, stars: 0.2, sun: 'horizon', sunColor: '#ffd08a', fireflies: 0.4 },
+  golden: { css: 'radial-gradient(ellipse at 50% 28%, #c8743a 0%, #823c48 36%, #2a1a34 78%)',
+            bg: '#3a2030', fade: 0.6, stars: 0.05, sun: 'high', sunColor: '#ffe08a', fireflies: 0.2 },
+  spring: { css: 'radial-gradient(ellipse at 50% 115%, #2c5a72 0%, #1a2c56 45%, #0b1430 100%)',
+            bg: '#16244a', stars: 1, moon: true, fireflies: 1.2 },
+};
+
+/* ===================================================================
+   Gardens (the nav bar options)
+   mix: which flowers and how often
+   layout: 'scatter' (wild) or 'rows' (planted in furrows)
+   =================================================================== */
+const SCENES = [
+  { id: 'wildflowers', label: 'wildflower walk', glyph: '*', sky: 'night',
+    mix: { daisy: 4, cosmos: 3, tulip: 3, rose: 2, sunflower: 1.5, lavender: 3, poppy: 2.5, forgetMeNot: 2.5, babysBreath: 2 } },
+  { id: 'roses', label: 'field of roses', glyph: '@}-', sky: 'dusk', density: 1.15,
+    mix: { rose: 5, gardenRose: 4, rosebud: 3, babysBreath: 0.6 } },
+  { id: 'lilies', label: 'garden of lilies', glyph: '\\:/', sky: 'twilight', density: 0.9,
+    mix: { lily: 5, stargazer: 3, tigerLily: 2.5, forgetMeNot: 1 } },
+  { id: 'tulips', label: 'tulip rows', glyph: '\\/V\\/', sky: 'dawn', layout: 'rows', spacing: [5, 9],
+    mix: { tulip: 1 }, bands: ['#ff4d6d', '#ffb703', '#ff7aa2', '#c77dff', '#ff8c42', '#fffaf2', '#ff2e63'] },
+  { id: 'lavender', label: 'lavender fields', glyph: ';:', sky: 'sunset', layout: 'rows', spacing: [6, 8], soil: true, rowH: 1, noJitter: true,
+    mix: { lavenderBush: 1 } },
+  { id: 'sunflowers', label: 'sunflower hill', glyph: '(#)', sky: 'golden', density: 0.75,
+    mix: { sunflower: 6, daisy: 0.6 } },
+  { id: 'daisies', label: 'daisy meadow', glyph: '@', sky: 'spring',
+    mix: { daisy: 6, babysBreath: 2, forgetMeNot: 2 } },
+];
+
+/* ===================================================================
+   Engine
    =================================================================== */
 const field = document.getElementById('field');
+const skyEl = document.getElementById('sky');
+const nav = document.getElementById('nav');
 const hint = document.getElementById('hint');
 const envelope = document.getElementById('envelope');
 const overlay = document.getElementById('overlay');
 const card = document.getElementById('card');
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const BG = '#161a3d';
+let scene = SCENES[0];
+let sky = SKIES[scene.sky];
+let BG = sky.bg;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const randi = (a, b) => Math.floor(rand(a, b + 1));
@@ -159,42 +305,11 @@ function mix(a, b, t) {
   return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 }
 
-/* Each flower type has 3 head stages: bud -> opening -> full bloom.
-   Every line is centred on the stem. Spaces are transparent. */
-const TYPES = [
-  { name: 'daisy', weight: 4, hMul: 1,
-    petals: ['#fffaf2', '#ffe3ef', '#fff1c9'], center: '#ffcf3f', centerChars: '@',
-    stages: [['o'], ['(@)'], [' o o ', 'o @ o', ' o o ']] },
-  { name: 'cosmos', weight: 3, hMul: 1.05,
-    petals: ['#ff8fc8', '#ff6fae', '#f7b2ff', '#ffc2e2'], center: '#ffd23f', centerChars: 'o',
-    stages: [['.'], ['*o*'], [' .*. ', '*(o)*', " '*' "]] },
-  { name: 'tulip', weight: 4, hMul: 0.9,
-    petals: ['#ff4d6d', '#ff7aa2', '#ffb703', '#ff8c42', '#c77dff'], center: '#ffffff', centerChars: '',
-    stages: [['o'], ['/^\\'], ['\\/V\\/', ' \\_/ ']] },
-  { name: 'rose', weight: 3, hMul: 0.95,
-    petals: ['#ff4d6d', '#ff5c8a', '#ff8fab', '#ff2e63'], center: '#ff9eb5', centerChars: '@',
-    stages: [['o'], ['(@)'], [' ,-. ', '((@))', " `-' "]] },
-  { name: 'sunflower', weight: 1.5, hMul: 1.45,
-    petals: ['#ffd60a', '#ffc300'], center: '#c47a32', centerChars: '(#)',
-    stages: [['o'], ['(#)'], ['\\\\|//', '-=(#)=-', '//|\\\\']] },
-  { name: 'lavender', weight: 3, hMul: 1.1,
-    petals: ['#b388ff', '#9d7bd8', '#c8a2ff'], alt: '#e0c8ff', altChars: ":'",
-    stages: [[':'], [';', ':'], ["'", ':', ';:', ':;', ';']] },
-  { name: 'poppy', weight: 2.5, hMul: 0.85,
-    petals: ['#ff5a1f', '#ff3d2e', '#ff7b00'], center: '#4a1f2e', centerChars: '*',
-    stages: [['o'], ['(*)'], [',_,_,', '(_*_)']] },
-  { name: 'forget-me-not', weight: 2.5, hMul: 0.6,
-    petals: ['#7ec8ff', '#a0d8ff', '#8fb8ff'], center: '#ffe066', centerChars: '.',
-    stages: [['.'], ['o.o'], [' o.o ', 'o.o.o']] },
-  { name: "baby's breath", weight: 2, hMul: 0.75,
-    petals: ['#ffffff', '#eef0ff'], center: '#ffffff', centerChars: '',
-    stages: [['.'], ['.:.'], ["' . '", ".:'.", ': . :']] },
-];
-const TOTAL_WEIGHT = TYPES.reduce((s, t) => s + t.weight, 0);
 function pickType() {
-  let r = Math.random() * TOTAL_WEIGHT;
-  for (const t of TYPES) { if ((r -= t.weight) <= 0) return t; }
-  return TYPES[0];
+  const entries = Object.entries(scene.mix);
+  let r = Math.random() * entries.reduce((s, [, w]) => s + w, 0);
+  for (const [name, w] of entries) { if ((r -= w) <= 0) return TYPES[name]; }
+  return TYPES[entries[0][0]];
 }
 
 const STEM_COLORS = ['#4caf50', '#5cbf60', '#43a047', '#66bb6a'];
@@ -208,12 +323,27 @@ const MOON = [
   " '._  _.'",
   '    ``',
 ];
+const SUN_HORIZON = [
+  "       .-~~~~~~-.",
+  "    .'            '.",
+  "  .'                '.",
+  " /                    \\",
+];
+const SUN_HIGH = [
+  "     \\   |   /",
+  "   '.  .---.  .'",
+  " --   (     )   --",
+  "   .'  '---'  '.",
+  "     /   |   \\",
+];
 
-let cols, rows, cw, chH, fontSize, fieldTop;
+let cols, rows, cw, chH, fontSize, fieldTop, navRows;
 let chars, colors;
 let flowers = [], grass = [], stars = [], fireflies = [], butterflies = [], petals = [];
-let t0 = performance.now() / 1000;
+const t0 = now();
 let noteShown = false;
+
+function now() { return performance.now() / 1000; }
 
 function measure() {
   fontSize = clamp(Math.floor(window.innerWidth / 105), 10, 16);
@@ -230,25 +360,26 @@ function measure() {
   m.remove();
   cols = Math.floor(window.innerWidth / cw);
   rows = Math.floor(window.innerHeight / chH);
+  navRows = Math.ceil(nav.getBoundingClientRect().height / chH);
 }
 
 function depthOf(row) {
   return clamp((row - fieldTop) / Math.max(1, rows - 1 - fieldTop), 0, 1);
 }
 
-function makeFlower(x, base, startAt, type) {
+function makeFlower(x, base, startAt, type, petalOverride, hOverride) {
   type = type || pickType();
   const depth = depthOf(base);
   const maxH = Math.max(3, (rows - fieldTop) * 0.55 + rows * 0.12);
-  let h = Math.round((1.5 + depth * maxH * 0.6) * type.hMul * rand(0.75, 1.15));
+  let h = hOverride || Math.round((1.5 + depth * maxH * 0.6) * type.hMul * rand(0.75, 1.15));
   const headH = type.stages[2].length;
-  h = clamp(h, 1, Math.max(1, base - headH - 2));
-  const fade = (1 - depth) * 0.5;
-  const petal = pick(type.petals);
+  h = clamp(h, 1, Math.max(1, base - headH - navRows - 1));
+  const fade = (1 - depth) * 0.5 * (sky.fade ?? 1);
+  const petal = petalOverride || pick(type.petals);
   const leaves = [];
-  if (h >= 4) {
-    const n = h >= 8 ? 2 : 1;
-    for (let i = 0; i < n; i++) leaves.push({ at: randi(1, Math.max(1, Math.floor(h * 0.6))), side: Math.random() < 0.5 ? -1 : 1 });
+  if (h >= 4 && !type.noLeaves) {
+    const n = type.leafy ? (h >= 6 ? 3 : 2) : (h >= 8 ? 2 : 1);
+    for (let i = 0; i < n; i++) leaves.push({ at: randi(1, Math.max(1, Math.floor(h * 0.7))), side: Math.random() < 0.5 ? -1 : 1 });
   }
   return {
     x, base, h, type, leaves, startAt,
@@ -259,13 +390,49 @@ function makeFlower(x, base, startAt, type) {
     alt: mix(type.alt || petal, BG, fade),
     center: mix(type.center || petal, BG, fade),
     bud: mix(mix(petal, '#7ccf6a', 0.55), BG, fade),
-    stem: mix(pick(STEM_COLORS), BG, fade + 0.05),
+    stem: mix(pick(type.stems || STEM_COLORS), BG, fade + 0.05),
     lastPetal: 0,
     headX: x, headY: base,
   };
 }
 
+function plantScatter(alreadyBloomed) {
+  const n = clamp(Math.floor(cols * (rows - fieldTop) / 20 * (scene.density || 1)), 22, 200);
+  for (let i = 0; i < n; i++) {
+    const base = randi(fieldTop + 1, rows - 1);
+    const x = randi(1, cols - 2);
+    const delay = alreadyBloomed ? -30 : rand(0.2, 6.5) + (1 - depthOf(base)) * 0.8;
+    flowers.push(makeFlower(x, base, now() + delay));
+  }
+}
+
+function plantRows(alreadyBloomed) {
+  const [sMin, sMax] = scene.spacing || [3, 6];
+  let y = fieldTop + 1, furrow = 0;
+  while (y < rows) {
+    const d = depthOf(y);
+    const type = pickType();
+    const band = scene.bands ? scene.bands[furrow % scene.bands.length] : null;
+    const gap = 2 + Math.floor(d * 3);
+    const rowH = scene.rowH || gap + 1;
+    const spacing = Math.round(sMin + (sMax - sMin) * d);
+    const offset = randi(0, spacing);
+    for (let x = offset; x < cols; x += spacing) {
+      if (!scene.noJitter && Math.random() < 0.08) continue;
+      const fx = scene.noJitter ? x : clamp(x + randi(-1, 1) * (d > 0.5 ? 1 : 0), 0, cols - 1);
+      const delay = alreadyBloomed ? -30 : rand(0.1, 1.2) + (x / cols) * 2.5 + (1 - d) * 1.5;
+      flowers.push(makeFlower(fx, y, now() + delay, type, band, scene.rowH || Math.max(1, rowH + randi(-1, 0))));
+    }
+    furrow++;
+    y += gap;
+  }
+}
+
 function build(alreadyBloomed) {
+  sky = SKIES[scene.sky];
+  BG = sky.bg;
+  skyEl.style.background = sky.css;
+  document.documentElement.style.setProperty('--sky', sky.bg);
   measure();
   fieldTop = Math.floor(rows * 0.46);
   chars = new Array(cols * rows);
@@ -273,13 +440,13 @@ function build(alreadyBloomed) {
 
   // stars
   stars = [];
-  const nStars = Math.floor(cols * fieldTop / 22);
+  const nStars = Math.floor(cols * fieldTop / 22 * sky.stars);
   for (let i = 0; i < nStars; i++) {
-    stars.push({ x: randi(0, cols - 1), y: randi(0, fieldTop - 2), ch: pick(['.', '.', '.', '+', '*', "'"]),
+    stars.push({ x: randi(0, cols - 1), y: randi(navRows, fieldTop - 2), ch: pick(['.', '.', '.', '+', '*', "'"]),
                  phase: rand(0, 6.28), sp: rand(0.6, 2.2), col: pick(['#ffffff', '#fff6d5', '#d6e4ff', '#ffd6ec']) });
   }
 
-  // grass
+  // ground: grass, or tilled soil between planted rows
   grass = [];
   for (let y = fieldTop; y < rows; y++) {
     const d = depthOf(y);
@@ -288,7 +455,13 @@ function build(alreadyBloomed) {
         if (Math.random() < 0.35) grass.push({ x, y, ch: pick(['.', '_', ',', '.']), sway: false, col: mix('#3a6e4a', BG, 0.45) });
         continue;
       }
-      if (Math.random() < 0.05 + d * 0.28) {
+      if (scene.soil) {
+        if (Math.random() < 0.015 + d * 0.06)
+          grass.push({ x, y, ch: pick(['.', '_', '.', ',']), sway: false, col: mix(pick(['#7a5240', '#8a6a4a', '#5e7a3a']), BG, (1 - d) * 0.5) });
+        continue;
+      }
+      const density = scene.layout === 'rows' ? 0.6 : 1;
+      if (Math.random() < (0.05 + d * 0.28) * density) {
         const tall = Math.random() < 0.3;
         grass.push({ x, y, ch: tall ? '|' : pick([',', "'", '"', '.', '`', ';', ',']), sway: tall,
                      col: mix(pick(GRASS_COLORS), BG, (1 - d) * 0.55) });
@@ -298,18 +471,13 @@ function build(alreadyBloomed) {
 
   // flowers
   flowers = [];
-  const n = clamp(Math.floor(cols * (rows - fieldTop) / 20), 22, 180);
-  for (let i = 0; i < n; i++) {
-    const base = randi(fieldTop + 1, rows - 1);
-    const x = randi(1, cols - 2);
-    const delay = alreadyBloomed ? -20 : rand(0.2, 6.5) + (1 - depthOf(base)) * 0.8;
-    flowers.push(makeFlower(x, base, now() + delay));
-  }
+  if (scene.layout === 'rows') plantRows(alreadyBloomed);
+  else plantScatter(alreadyBloomed);
   flowers.sort((a, b) => a.base - b.base);
 
   // fireflies
   fireflies = [];
-  for (let i = 0; i < Math.floor(cols / 10); i++) {
+  for (let i = 0; i < Math.floor(cols / 10 * sky.fireflies); i++) {
     fireflies.push({ x: rand(0, cols), y: rand(fieldTop - rows * 0.15, rows - 2), vx: rand(-1, 1), vy: rand(-0.5, 0.5),
                      phase: rand(0, 6.28), sp: rand(1, 2.5) });
   }
@@ -324,14 +492,16 @@ function build(alreadyBloomed) {
   petals = [];
 }
 
-function now() { return performance.now() / 1000; }
-
 function put(x, y, ch, col) {
   x = Math.round(x); y = Math.round(y);
   if (x < 0 || y < 0 || x >= cols || y >= rows || ch === ' ') return;
   const i = y * cols + x;
   chars[i] = ch;
   colors[i] = col;
+}
+
+function putArt(art, x0, y0, col) {
+  art.forEach((line, r) => { for (let c = 0; c < line.length; c++) put(x0 + c, y0 + r, line[c], col); });
 }
 
 function wind(t, x) {
@@ -362,9 +532,8 @@ function drawFlower(f, t) {
 
   // head
   if (grown < f.h) return;
-  const done = f.h / f.speed;
-  const he = e - done;
-  let stage = he < 0.15 ? -1 : he < 0.15 + f.bloomGap ? 0 : he < 0.15 + f.bloomGap * 2 ? 1 : 2;
+  const he = e - f.h / f.speed;
+  const stage = he < 0.15 ? -1 : he < 0.15 + f.bloomGap ? 0 : he < 0.15 + f.bloomGap * 2 ? 1 : 2;
   if (stage < 0) return;
   const art = f.type.stages[stage];
   const hx = f.x + prev;
@@ -406,11 +575,15 @@ function frame() {
     if (b > -0.6) put(s.x, s.y, b > 0.85 && s.ch === '.' ? '+' : s.ch, b > 0.3 ? s.col : mix(s.col, BG, 0.55));
   }
 
-  // moon
-  const mx = cols - 14, my = 2;
-  if (cols > 50) MOON.forEach((line, r) => { for (let c = 0; c < line.length; c++) put(mx + c, my + r, line[c], '#fff3c4'); });
+  // moon or sun
+  if (sky.moon && cols > 50) putArt(MOON, cols - 14, navRows + 1, '#fff3c4');
+  if (sky.sun === 'horizon') {
+    const w = SUN_HORIZON[SUN_HORIZON.length - 1].length;
+    putArt(SUN_HORIZON, Math.floor(cols * 0.68 - w / 2), fieldTop - SUN_HORIZON.length + 1, sky.sunColor);
+  }
+  if (sky.sun === 'high' && cols > 40) putArt(SUN_HIGH, cols - 22, navRows + 1, sky.sunColor);
 
-  // grass
+  // ground
   for (const g of grass) {
     let ch = g.ch;
     if (g.sway) {
@@ -446,10 +619,10 @@ function frame() {
   }
 
   // butterflies drift between flower heads
-  const bloomed = flowers.filter(f => t - f.startAt > f.h / f.speed + 2.5);
   for (const b of butterflies) {
     if (t > b.retarget) {
       b.retarget = t + rand(4, 9);
+      const bloomed = flowers.filter(f => t - f.startAt > f.h / f.speed + 2.5);
       if (bloomed.length) { const f = pick(bloomed); b.tx = f.headX; b.ty = f.headY - 2; }
       else { b.tx = rand(0, cols); b.ty = rand(fieldTop - 6, rows - 6); }
     }
@@ -457,8 +630,7 @@ function frame() {
       b.x += (b.tx - b.x) * dt * 0.35 + Math.sin(t * 2 + b.phase) * dt * 2;
       b.y += (b.ty - b.y) * dt * 0.35 + Math.cos(t * 3.1 + b.phase) * dt * 1.5;
     }
-    const open = Math.sin(t * 9 + b.phase) > -0.2;
-    const s = open ? '}{' : ')(';
+    const s = Math.sin(t * 9 + b.phase) > -0.2 ? '}{' : ')(';
     put(b.x, b.y, s[0], b.col);
     put(b.x + 1, b.y, s[1], b.col);
   }
@@ -494,12 +666,54 @@ function render() {
 field.addEventListener('pointerdown', e => {
   const x = clamp(Math.floor(e.clientX / cw), 1, cols - 2);
   const y = clamp(Math.floor(e.clientY / chH), fieldTop + 1, rows - 1);
-  const f = makeFlower(x, y, now());
+  const petal = scene.bands ? pick(scene.bands) : null;
+  const f = makeFlower(x, y, now(), null, petal);
   f.speed *= 1.6; f.bloomGap *= 0.6;
   flowers.push(f);
   flowers.sort((a, b) => a.base - b.base);
-  if (flowers.length > 400) flowers.splice(flowers.findIndex(fl => fl !== f), 1);
+  if (flowers.length > 1500) flowers.splice(flowers.findIndex(fl => fl !== f), 1);
 });
+
+/* ===================================================================
+   Navigation
+   =================================================================== */
+function esc(s) { return s.replace(/[<>&]/g, c => ESC[c]); }
+
+nav.innerHTML = SCENES.map((s, i) =>
+  (i ? '<span class="sep">·</span>' : '') +
+  `<a href="#${s.id}" data-id="${s.id}"><span class="glyph">${esc(s.glyph)}</span>${esc(s.label)}</a>`
+).join('');
+
+function sceneFromHash() {
+  const id = location.hash.slice(1);
+  return SCENES.find(s => s.id === id) || SCENES[0];
+}
+
+function markActive() {
+  for (const a of nav.querySelectorAll('a')) {
+    const on = a.dataset.id === scene.id;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  const active = nav.querySelector('a.active');
+  if (active) active.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+}
+
+let switching = null;
+function goTo(next) {
+  if (next === scene && chars) return;
+  scene = next;
+  markActive();
+  field.classList.add('fading');
+  skyEl.classList.add('fading');
+  clearTimeout(switching);
+  switching = setTimeout(() => {
+    build(false);
+    field.classList.remove('fading');
+    skyEl.classList.remove('fading');
+  }, 450);
+}
+window.addEventListener('hashchange', () => goTo(sceneFromHash()));
 
 /* ===================================================================
    Envelope + note card
@@ -537,32 +751,28 @@ function wrap(text, width) {
 }
 
 let typeTimer = null, revealed = 0, cardLines = [], cardInner = 40;
-
-function cardFontSize() {
-  return clamp(Math.floor(window.innerWidth / 42), 11, 16);
-}
+const totalChars = () => cardLines.reduce((s, l) => s + l.length + 1, 0);
 
 function openNote() {
-  const fs = cardFontSize();
+  const fs = clamp(Math.floor(window.innerWidth / 42), 11, 16);
   card.style.fontSize = fs + 'px';
-  const charW = fs * 0.62;
-  cardInner = clamp(Math.floor((window.innerWidth - 24) / charW) - 6, 20, 46);
+  cardInner = clamp(Math.floor((window.innerWidth - 24) / (fs * 0.62)) - 6, 20, 46);
+  const right = l => ' '.repeat(Math.max(0, cardInner - l.length)) + l;
   cardLines = [
     ...wrap(NOTE.greeting, cardInner), '',
     ...wrap(NOTE.message, cardInner), '',
-    ...wrap(NOTE.signoff, cardInner).map(l => ' '.repeat(Math.max(0, cardInner - l.length)) + l),
-    ...wrap(NOTE.name, cardInner).map(l => ' '.repeat(Math.max(0, cardInner - l.length)) + l),
+    ...wrap(NOTE.signoff, cardInner).map(right),
+    ...wrap(NOTE.name, cardInner).map(right),
   ];
   revealed = 0;
   overlay.classList.add('open');
   clearInterval(typeTimer);
-  drawCard();
   typeTimer = setInterval(() => {
-    const total = cardLines.reduce((s, l) => s + l.length + 1, 0);
-    revealed += reduceMotion ? total : 1;
-    if (revealed >= total) { revealed = total; clearInterval(typeTimer); typeTimer = null; }
+    revealed += reduceMotion ? totalChars() : 1;
+    if (revealed >= totalChars()) { revealed = totalChars(); clearInterval(typeTimer); typeTimer = null; }
     drawCard();
   }, 38);
+  drawCard();
 }
 
 function closeNote() {
@@ -571,18 +781,15 @@ function closeNote() {
   typeTimer = null;
 }
 
-function esc(s) { return s.replace(/[<>&]/g, c => ESC[c]); }
-
 function drawCard() {
   const W = cardInner + 4; // width inside the side borders
   const span = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
-  const top = ' .' + '-'.repeat(W) + '.';
-  let out = span('b', top) + '\n';
-  const flowersRow = '  @  * o *  @  ';
-  const deco = flowersRow.length <= W ? flowersRow : '';
+  const edge = (inner) => span('b', ' |') + inner + span('b', '|') + '\n';
+  let out = span('b', ' .' + '-'.repeat(W) + '.') + '\n';
+  const deco = '  @  * o *  @  ';
   const padL = Math.floor((W - deco.length) / 2);
-  out += span('b', ' |') + ' '.repeat(padL) + colorDeco(deco) + ' '.repeat(W - padL - deco.length) + span('b', '|') + '\n';
-  out += span('b', ' |') + ' '.repeat(W) + span('b', '|') + '\n';
+  out += edge(' '.repeat(padL) + colorDeco(deco) + ' '.repeat(W - padL - deco.length));
+  out += edge(' '.repeat(W));
 
   let left = revealed;
   let cursorPlaced = false;
@@ -597,25 +804,20 @@ function drawCard() {
       pad -= 1;
       cursorPlaced = true;
     }
-    out += span('b', ' |') + '  ' + body + ' '.repeat(Math.max(0, pad)) + '  ' + span('b', '|') + '\n';
+    out += edge('  ' + body + ' '.repeat(Math.max(0, pad)) + '  ');
   }
 
-  out += span('b', ' |') + ' '.repeat(W) + span('b', '|') + '\n';
-  const rose = '@}->-,-`--';
-  const rosePad = W - rose.length - 2;
-  out += span('b', ' |') + ' '.repeat(Math.max(0, rosePad)) +
-         span('r', '@}') + span('g', '->-,-`--') + '  ' + span('b', '|') + '\n';
+  out += edge(' '.repeat(W));
+  out += edge(' '.repeat(Math.max(0, W - 12)) + span('r', '@}') + span('g', '->-,-`--') + '  ');
   out += span('b', " '" + '-'.repeat(W) + "'") + '\n\n';
-
-  const btns = '[ read again ]   [ close ]';
-  out += ' '.repeat(Math.max(0, Math.floor((W + 3 - btns.length) / 2))) +
+  out += ' '.repeat(Math.max(0, Math.floor((W + 3 - 26) / 2))) +
          '<span class="btn" data-act="again">[ read again ]</span>   <span class="btn" data-act="close">[ close ]</span>';
   card.innerHTML = out;
 }
 
 function colorDeco(s) {
-  return [...s].map(c => c === '@' ? `<span class="r">@</span>` : c === 'o' ? `<span class="y">o</span>` :
-                          c === '*' ? `<span class="b">*</span>` : c).join('');
+  return [...s].map(c => c === '@' ? '<span class="r">@</span>' : c === 'o' ? '<span class="y">o</span>' :
+                          c === '*' ? '<span class="b">*</span>' : c).join('');
 }
 
 envelope.addEventListener('click', openNote);
@@ -624,9 +826,8 @@ card.addEventListener('click', e => {
   if (act === 'close') return closeNote();
   if (act === 'again') return openNote();
   if (typeTimer) { // skip the typing
-    revealed = Infinity;
     clearInterval(typeTimer); typeTimer = null;
-    revealed = cardLines.reduce((s, l) => s + l.length + 1, 0);
+    revealed = totalChars();
     drawCard();
   }
 });
@@ -640,11 +841,13 @@ let resizeTimer;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    build(noteShown);
+    build(true);
     if (overlay.classList.contains('open')) { const r = revealed; openNote(); revealed = r; drawCard(); }
   }, 200);
 });
 
+scene = sceneFromHash();
+markActive();
 build(false);
 requestAnimationFrame(frame);
 </script>
