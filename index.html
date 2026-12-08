@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>for you</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(ellipse at 50% 115%, #3a2656 0%, #1b1d45 42%, #0b1026 100%);
+  }
+  #field {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+    line-height: 1.12;
+    white-space: pre;
+    color: #cfd6ff;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: crosshair;
+  }
+  #hint {
+    position: fixed;
+    left: 0; right: 0; bottom: 10px;
+    text-align: center;
+    font: 12px ui-monospace, Menlo, Consolas, monospace;
+    color: #ffffff66;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 2s;
+  }
+  #envelope {
+    position: fixed;
+    left: 50%;
+    top: 14%;
+    transform: translate(-50%, 0);
+    margin: 0;
+    padding: 6px 10px;
+    border: 0;
+    background: transparent;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 14px;
+    line-height: 1.12;
+    white-space: pre;
+    color: #ffe9f2;
+    text-align: left;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 2.5s ease;
+    text-shadow: 0 0 10px #ff8fc855;
+    background: #141a3dee;
+    border-radius: 10px;
+    box-shadow: 0 0 40px 18px #141a3dee;
+  }
+  #envelope.show { opacity: 1; pointer-events: auto; animation: bob 3.2s ease-in-out infinite; }
+  #envelope:hover, #envelope:focus-visible { color: #fff; text-shadow: 0 0 14px #ff8fc8aa; outline: none; }
+  #envelope .heart { color: #ff5c8a; }
+  #envelope .sub { color: #ffffff88; }
+  @keyframes bob {
+    0%, 100% { transform: translate(-50%, 0); }
+    50% { transform: translate(-50%, -6px); }
+  }
+  #overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0b102699;
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .6s ease;
+  }
+  #overlay.open { opacity: 1; pointer-events: auto; }
+  #card {
+    margin: 0;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+    line-height: 1.3;
+    white-space: pre;
+    color: #fff4e6;
+    cursor: default;
+    max-height: 92vh;
+    overflow-y: auto;
+  }
+  #card .b { color: #ff9cc6; }
+  #card .r { color: #ff4d6d; }
+  #card .g { color: #6fcf6a; }
+  #card .y { color: #ffd23f; }
+  #card .dim { color: #ffffff77; }
+  #card .btn { color: #ffd6e7; cursor: pointer; }
+  #card .btn:hover { color: #fff; text-decoration: underline; }
+  #card .cursor { color: #ff9cc6; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .measure { position: absolute; visibility: hidden; white-space: pre; }
+</style>
+</head>
+<body>
+
+<pre id="field" aria-hidden="true"></pre>
+
+<button id="envelope" aria-label="Open your note"></button>
+
+<div id="overlay" role="dialog" aria-modal="true" aria-label="A note for you">
+  <pre id="card"></pre>
+</div>
+
+<div id="hint">click anywhere in the field to plant a flower</div>
+
+<script>
+/* ===================================================================
+   THE NOTE: edit the text here.
+   - Blank lines in `message` start a new paragraph.
+   - Line wrapping is done for you.
+   =================================================================== */
+const NOTE = {
+  greeting: "Hey you,",
+  message:
+`[Your message goes here.]
+
+I wanted to make you something that keeps blooming, every time you open it.`,
+  signoff: "With all my love,",
+  name: "Me",
+};
+
+/* how long (seconds) before the note appears in the sky */
+const NOTE_DELAY = 9;
+
+/* ===================================================================
+   Flower field
+   =================================================================== */
+const field = document.getElementById('field');
+const hint = document.getElementById('hint');
+const envelope = document.getElementById('envelope');
+const overlay = document.getElementById('overlay');
+const card = document.getElementById('card');
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const BG = '#161a3d';
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const randi = (a, b) => Math.floor(rand(a, b + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function hexToRgb(h) {
+  const n = parseInt(h.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function mix(a, b, t) {
+  const A = hexToRgb(a), B = hexToRgb(b);
+  const c = A.map((v, i) => Math.round(v + (B[i] - v) * t));
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+/* Each flower type has 3 head stages: bud -> opening -> full bloom.
+   Every line is centred on the stem. Spaces are transparent. */
+const TYPES = [
+  { name: 'daisy', weight: 4, hMul: 1,
+    petals: ['#fffaf2', '#ffe3ef', '#fff1c9'], center: '#ffcf3f', centerChars: '@',
+    stages: [['o'], ['(@)'], [' o o ', 'o @ o', ' o o ']] },
+  { name: 'cosmos', weight: 3, hMul: 1.05,
+    petals: ['#ff8fc8', '#ff6fae', '#f7b2ff', '#ffc2e2'], center: '#ffd23f', centerChars: 'o',
+    stages: [['.'], ['*o*'], [' .*. ', '*(o)*', " '*' "]] },
+  { name: 'tulip', weight: 4, hMul: 0.9,
+    petals: ['#ff4d6d', '#ff7aa2', '#ffb703', '#ff8c42', '#c77dff'], center: '#ffffff', centerChars: '',
+    stages: [['o'], ['/^\\'], ['\\/V\\/', ' \\_/ ']] },
+  { name: 'rose', weight: 3, hMul: 0.95,
+    petals: ['#ff4d6d', '#ff5c8a', '#ff8fab', '#ff2e63'], center: '#ff9eb5', centerChars: '@',
+    stages: [['o'], ['(@)'], [' ,-. ', '((@))', " `-' "]] },
+  { name: 'sunflower', weight: 1.5, hMul: 1.45,
+    petals: ['#ffd60a', '#ffc300'], center: '#c47a32', centerChars: '(#)',
+    stages: [['o'], ['(#)'], ['\\\\|//', '-=(#)=-', '//|\\\\']] },
+  { name: 'lavender', weight: 3, hMul: 1.1,
+    petals: ['#b388ff', '#9d7bd8', '#c8a2ff'], alt: '#e0c8ff', altChars: ":'",
+    stages: [[':'], [';', ':'], ["'", ':', ';:', ':;', ';']] },
+  { name: 'poppy', weight: 2.5, hMul: 0.85,
+    petals: ['#ff5a1f', '#ff3d2e', '#ff7b00'], center: '#4a1f2e', centerChars: '*',
+    stages: [['o'], ['(*)'], [',_,_,', '(_*_)']] },
+  { name: 'forget-me-not', weight: 2.5, hMul: 0.6,
+    petals: ['#7ec8ff', '#a0d8ff', '#8fb8ff'], center: '#ffe066', centerChars: '.',
+    stages: [['.'], ['o.o'], [' o.o ', 'o.o.o']] },
+  { name: "baby's breath", weight: 2, hMul: 0.75,
+    petals: ['#ffffff', '#eef0ff'], center: '#ffffff', centerChars: '',
+    stages: [['.'], ['.:.'], ["' . '", ".:'.", ': . :']] },
+];
+const TOTAL_WEIGHT = TYPES.reduce((s, t) => s + t.weight, 0);
+function pickType() {
+  let r = Math.random() * TOTAL_WEIGHT;
+  for (const t of TYPES) { if ((r -= t.weight) <= 0) return t; }
+  return TYPES[0];
+}
+
+const STEM_COLORS = ['#4caf50', '#5cbf60', '#43a047', '#66bb6a'];
+const GRASS_COLORS = ['#2e7d32', '#388e3c', '#43a047', '#4caf50', '#558b2f', '#689f38'];
+const MOON = [
+  '   _.._',
+  " .' .-'`",
+  '/  /',
+  '|  |',
+  "\\  '.___.;",
+  " '._  _.'",
+  '    ``',
+];
+
+let cols, rows, cw, chH, fontSize, fieldTop;
+let chars, colors;
+let flowers = [], grass = [], stars = [], fireflies = [], butterflies = [], petals = [];
+let t0 = performance.now() / 1000;
+let noteShown = false;
+
+function measure() {
+  fontSize = clamp(Math.floor(window.innerWidth / 105), 10, 16);
+  field.style.fontSize = fontSize + 'px';
+  const m = document.createElement('span');
+  m.className = 'measure';
+  m.style.font = getComputedStyle(field).font;
+  m.style.lineHeight = getComputedStyle(field).lineHeight;
+  m.textContent = 'M'.repeat(100) + '\n' + 'M'.repeat(100);
+  document.body.appendChild(m);
+  const r = m.getBoundingClientRect();
+  cw = r.width / 100;
+  chH = r.height / 2;
+  m.remove();
+  cols = Math.floor(window.innerWidth / cw);
+  rows = Math.floor(window.innerHeight / chH);
+}
+
+function depthOf(row) {
+  return clamp((row - fieldTop) / Math.max(1, rows - 1 - fieldTop), 0, 1);
+}
+
+function makeFlower(x, base, startAt, type) {
+  type = type || pickType();
+  const depth = depthOf(base);
+  const maxH = Math.max(3, (rows - fieldTop) * 0.55 + rows * 0.12);
+  let h = Math.round((1.5 + depth * maxH * 0.6) * type.hMul * rand(0.75, 1.15));
+  const headH = type.stages[2].length;
+  h = clamp(h, 1, Math.max(1, base - headH - 2));
+  const fade = (1 - depth) * 0.5;
+  const petal = pick(type.petals);
+  const leaves = [];
+  if (h >= 4) {
+    const n = h >= 8 ? 2 : 1;
+    for (let i = 0; i < n; i++) leaves.push({ at: randi(1, Math.max(1, Math.floor(h * 0.6))), side: Math.random() < 0.5 ? -1 : 1 });
+  }
+  return {
+    x, base, h, type, leaves, startAt,
+    phase: rand(0, Math.PI * 2),
+    speed: rand(3.5, 6.5),          // stem rows per second
+    bloomGap: rand(0.5, 1.1),
+    petal: mix(petal, BG, fade),
+    alt: mix(type.alt || petal, BG, fade),
+    center: mix(type.center || petal, BG, fade),
+    bud: mix(mix(petal, '#7ccf6a', 0.55), BG, fade),
+    stem: mix(pick(STEM_COLORS), BG, fade + 0.05),
+    lastPetal: 0,
+    headX: x, headY: base,
+  };
+}
+
+function build(alreadyBloomed) {
+  measure();
+  fieldTop = Math.floor(rows * 0.46);
+  chars = new Array(cols * rows);
+  colors = new Array(cols * rows);
+
+  // stars
+  stars = [];
+  const nStars = Math.floor(cols * fieldTop / 22);
+  for (let i = 0; i < nStars; i++) {
+    stars.push({ x: randi(0, cols - 1), y: randi(0, fieldTop - 2), ch: pick(['.', '.', '.', '+', '*', "'"]),
+                 phase: rand(0, 6.28), sp: rand(0.6, 2.2), col: pick(['#ffffff', '#fff6d5', '#d6e4ff', '#ffd6ec']) });
+  }
+
+  // grass
+  grass = [];
+  for (let y = fieldTop; y < rows; y++) {
+    const d = depthOf(y);
+    for (let x = 0; x < cols; x++) {
+      if (y === fieldTop) {
+        if (Math.random() < 0.35) grass.push({ x, y, ch: pick(['.', '_', ',', '.']), sway: false, col: mix('#3a6e4a', BG, 0.45) });
+        continue;
+      }
+      if (Math.random() < 0.05 + d * 0.28) {
+        const tall = Math.random() < 0.3;
+        grass.push({ x, y, ch: tall ? '|' : pick([',', "'", '"', '.', '`', ';', ',']), sway: tall,
+                     col: mix(pick(GRASS_COLORS), BG, (1 - d) * 0.55) });
+      }
+    }
+  }
+
+  // flowers
+  flowers = [];
+  const n = clamp(Math.floor(cols * (rows - fieldTop) / 20), 22, 180);
+  for (let i = 0; i < n; i++) {
+    const base = randi(fieldTop + 1, rows - 1);
+    const x = randi(1, cols - 2);
+    const delay = alreadyBloomed ? -20 : rand(0.2, 6.5) + (1 - depthOf(base)) * 0.8;
+    flowers.push(makeFlower(x, base, now() + delay));
+  }
+  flowers.sort((a, b) => a.base - b.base);
+
+  // fireflies
+  fireflies = [];
+  for (let i = 0; i < Math.floor(cols / 10); i++) {
+    fireflies.push({ x: rand(0, cols), y: rand(fieldTop - rows * 0.15, rows - 2), vx: rand(-1, 1), vy: rand(-0.5, 0.5),
+                     phase: rand(0, 6.28), sp: rand(1, 2.5) });
+  }
+
+  // butterflies
+  butterflies = [];
+  const bc = ['#ffd6ec', '#c6f1ff', '#fff1a8', '#e3c8ff'];
+  for (let i = 0; i < Math.max(2, Math.floor(cols / 45)); i++) {
+    butterflies.push({ x: rand(0, cols), y: rand(fieldTop - 6, rows - 4), tx: 0, ty: 0, retarget: 0,
+                       col: bc[i % bc.length], phase: rand(0, 6.28) });
+  }
+  petals = [];
+}
+
+function now() { return performance.now() / 1000; }
+
+function put(x, y, ch, col) {
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= cols || y >= rows || ch === ' ') return;
+  const i = y * cols + x;
+  chars[i] = ch;
+  colors[i] = col;
+}
+
+function wind(t, x) {
+  if (reduceMotion) return 0;
+  return Math.sin(t * 0.9 - x * 0.07) * 0.75 + Math.sin(t * 2.3 + x * 0.21) * 0.25;
+}
+
+function drawFlower(f, t) {
+  const e = t - f.startAt;
+  if (e < 0) return;
+  const grown = Math.min(f.h, Math.floor(e * f.speed) + 1);
+  const amp = Math.min(2, f.h / 5);
+  const w = wind(t, f.x) + Math.sin(t * 1.7 + f.phase) * 0.15;
+
+  // stem, bottom up
+  let prev = 0;
+  for (let i = 0; i < grown; i++) {
+    const k = (i + 1) / f.h;
+    const off = Math.round(w * amp * k * k);
+    const ch = off > prev ? '/' : off < prev ? '\\' : '|';
+    const y = f.base - i;
+    put(f.x + off, y, ch, f.stem);
+    for (const lf of f.leaves) {
+      if (lf.at === i && grown > i + 1) put(f.x + off + lf.side, y, lf.side < 0 ? '\\' : '/', f.stem);
+    }
+    prev = off;
+  }
+
+  // head
+  if (grown < f.h) return;
+  const done = f.h / f.speed;
+  const he = e - done;
+  let stage = he < 0.15 ? -1 : he < 0.15 + f.bloomGap ? 0 : he < 0.15 + f.bloomGap * 2 ? 1 : 2;
+  if (stage < 0) return;
+  const art = f.type.stages[stage];
+  const hx = f.x + prev;
+  const hy = f.base - f.h;
+  f.headX = hx; f.headY = hy - art.length / 2;
+  for (let r = 0; r < art.length; r++) {
+    const line = art[r];
+    const y = hy - (art.length - 1 - r);
+    const x0 = hx - Math.floor(line.length / 2);
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c];
+      let col;
+      if (stage === 0) col = f.bud;
+      else if (f.type.centerChars && f.type.centerChars.includes(ch)) col = f.center;
+      else if (f.type.altChars && f.type.altChars.includes(ch)) col = f.alt;
+      else col = f.petal;
+      put(x0 + c, y, ch, col);
+    }
+  }
+
+  // occasionally release a petal on the breeze
+  if (stage === 2 && !reduceMotion && t - f.lastPetal > 6 && Math.random() < 0.0015) {
+    f.lastPetal = t;
+    petals.push({ x: hx, y: hy, vx: rand(1.5, 4), vy: rand(0.3, 1.2), ch: pick(['.', "'", '`', ',']), col: f.petal, life: rand(4, 9) });
+  }
+}
+
+let lastT = now();
+function frame() {
+  const t = now();
+  const dt = Math.min(0.1, t - lastT);
+  lastT = t;
+  chars.fill(' ');
+  colors.fill(null);
+
+  // stars
+  for (const s of stars) {
+    const b = Math.sin(t * s.sp + s.phase);
+    if (b > -0.6) put(s.x, s.y, b > 0.85 && s.ch === '.' ? '+' : s.ch, b > 0.3 ? s.col : mix(s.col, BG, 0.55));
+  }
+
+  // moon
+  const mx = cols - 14, my = 2;
+  if (cols > 50) MOON.forEach((line, r) => { for (let c = 0; c < line.length; c++) put(mx + c, my + r, line[c], '#fff3c4'); });
+
+  // grass
+  for (const g of grass) {
+    let ch = g.ch;
+    if (g.sway) {
+      const w = wind(t, g.x);
+      ch = w > 0.5 ? '/' : w < -0.5 ? '\\' : '|';
+    }
+    put(g.x, g.y, ch, g.col);
+  }
+
+  // flowers, back to front
+  for (const f of flowers) drawFlower(f, t);
+
+  // drifting petals
+  for (let i = petals.length - 1; i >= 0; i--) {
+    const p = petals[i];
+    p.x += (p.vx + wind(t, p.x) * 1.5) * dt;
+    p.y += (p.vy + Math.sin(t * 3 + i) * 0.6) * dt;
+    p.life -= dt;
+    if (p.life <= 0 || p.x > cols || p.y > rows) { petals.splice(i, 1); continue; }
+    put(p.x, p.y, p.ch, p.col);
+  }
+
+  // fireflies
+  for (const fl of fireflies) {
+    if (!reduceMotion) {
+      fl.vx = clamp(fl.vx + rand(-1, 1) * dt * 2, -1.5, 1.5);
+      fl.vy = clamp(fl.vy + rand(-1, 1) * dt * 2, -0.8, 0.8);
+      fl.x = (fl.x + fl.vx * dt + cols) % cols;
+      fl.y = clamp(fl.y + fl.vy * dt, fieldTop - rows * 0.2, rows - 1);
+    }
+    const b = Math.sin(t * fl.sp + fl.phase);
+    if (b > 0.1) put(fl.x, fl.y, b > 0.75 ? '*' : '.', b > 0.75 ? '#f4ff9e' : '#b8c96a');
+  }
+
+  // butterflies drift between flower heads
+  const bloomed = flowers.filter(f => t - f.startAt > f.h / f.speed + 2.5);
+  for (const b of butterflies) {
+    if (t > b.retarget) {
+      b.retarget = t + rand(4, 9);
+      if (bloomed.length) { const f = pick(bloomed); b.tx = f.headX; b.ty = f.headY - 2; }
+      else { b.tx = rand(0, cols); b.ty = rand(fieldTop - 6, rows - 6); }
+    }
+    if (!reduceMotion) {
+      b.x += (b.tx - b.x) * dt * 0.35 + Math.sin(t * 2 + b.phase) * dt * 2;
+      b.y += (b.ty - b.y) * dt * 0.35 + Math.cos(t * 3.1 + b.phase) * dt * 1.5;
+    }
+    const open = Math.sin(t * 9 + b.phase) > -0.2;
+    const s = open ? '}{' : ')(';
+    put(b.x, b.y, s[0], b.col);
+    put(b.x + 1, b.y, s[1], b.col);
+  }
+
+  render();
+
+  if (!noteShown && t - t0 > NOTE_DELAY) showEnvelope();
+  requestAnimationFrame(frame);
+}
+
+const ESC = { '<': '&lt;', '>': '&gt;', '&': '&amp;' };
+function render() {
+  let html = '';
+  for (let y = 0; y < rows; y++) {
+    let cur = undefined, run = '';
+    for (let x = 0; x < cols; x++) {
+      const i = y * cols + x;
+      const col = colors[i];
+      const ch = chars[i];
+      if (col !== cur) {
+        if (run) html += cur ? `<span style="color:${cur}">${run}</span>` : run;
+        run = ''; cur = col;
+      }
+      run += ESC[ch] || ch;
+    }
+    if (run) html += cur ? `<span style="color:${cur}">${run}</span>` : run;
+    html += '\n';
+  }
+  field.innerHTML = html;
+}
+
+/* plant a flower where you click */
+field.addEventListener('pointerdown', e => {
+  const x = clamp(Math.floor(e.clientX / cw), 1, cols - 2);
+  const y = clamp(Math.floor(e.clientY / chH), fieldTop + 1, rows - 1);
+  const f = makeFlower(x, y, now());
+  f.speed *= 1.6; f.bloomGap *= 0.6;
+  flowers.push(f);
+  flowers.sort((a, b) => a.base - b.base);
+  if (flowers.length > 400) flowers.splice(flowers.findIndex(fl => fl !== f), 1);
+});
+
+/* ===================================================================
+   Envelope + note card
+   =================================================================== */
+function showEnvelope() {
+  noteShown = true;
+  envelope.innerHTML =
+    ' ____________________\n' +
+    '|\\                  /|\n' +
+    '| \\     <span class="heart">&lt;3</span>       / |\n' +
+    '|  \\______________/  |\n' +
+    '|                    |\n' +
+    '|____________________|\n' +
+    '<span class="sub">    a note for you</span>';
+  envelope.classList.add('show');
+  hint.style.opacity = 1;
+  setTimeout(() => { hint.style.opacity = 0; }, 9000);
+}
+
+function wrap(text, width) {
+  const out = [];
+  for (const para of text.split('\n')) {
+    if (!para.trim()) { out.push(''); continue; }
+    let line = '';
+    for (const word of para.split(/\s+/)) {
+      if (!word) continue;
+      if (!line) line = word;
+      else if ((line + ' ' + word).length <= width) line += ' ' + word;
+      else { out.push(line); line = word; }
+      while (line.length > width) { out.push(line.slice(0, width)); line = line.slice(width); }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+let typeTimer = null, revealed = 0, cardLines = [], cardInner = 40;
+
+function cardFontSize() {
+  return clamp(Math.floor(window.innerWidth / 42), 11, 16);
+}
+
+function openNote() {
+  const fs = cardFontSize();
+  card.style.fontSize = fs + 'px';
+  const charW = fs * 0.62;
+  cardInner = clamp(Math.floor((window.innerWidth - 24) / charW) - 6, 20, 46);
+  cardLines = [
+    ...wrap(NOTE.greeting, cardInner), '',
+    ...wrap(NOTE.message, cardInner), '',
+    ...wrap(NOTE.signoff, cardInner).map(l => ' '.repeat(Math.max(0, cardInner - l.length)) + l),
+    ...wrap(NOTE.name, cardInner).map(l => ' '.repeat(Math.max(0, cardInner - l.length)) + l),
+  ];
+  revealed = 0;
+  overlay.classList.add('open');
+  clearInterval(typeTimer);
+  drawCard();
+  typeTimer = setInterval(() => {
+    const total = cardLines.reduce((s, l) => s + l.length + 1, 0);
+    revealed += reduceMotion ? total : 1;
+    if (revealed >= total) { revealed = total; clearInterval(typeTimer); typeTimer = null; }
+    drawCard();
+  }, 38);
+}
+
+function closeNote() {
+  overlay.classList.remove('open');
+  clearInterval(typeTimer);
+  typeTimer = null;
+}
+
+function esc(s) { return s.replace(/[<>&]/g, c => ESC[c]); }
+
+function drawCard() {
+  const W = cardInner + 4; // width inside the side borders
+  const span = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
+  const top = ' .' + '-'.repeat(W) + '.';
+  let out = span('b', top) + '\n';
+  const flowersRow = '  @  * o *  @  ';
+  const deco = flowersRow.length <= W ? flowersRow : '';
+  const padL = Math.floor((W - deco.length) / 2);
+  out += span('b', ' |') + ' '.repeat(padL) + colorDeco(deco) + ' '.repeat(W - padL - deco.length) + span('b', '|') + '\n';
+  out += span('b', ' |') + ' '.repeat(W) + span('b', '|') + '\n';
+
+  let left = revealed;
+  let cursorPlaced = false;
+  for (const line of cardLines) {
+    const before = left;
+    const show = Math.max(0, Math.min(line.length, left));
+    left -= line.length + 1;
+    let body = esc(line.slice(0, show));
+    let pad = cardInner - show;
+    if (!cursorPlaced && typeTimer && before >= 0 && before <= line.length) {
+      body += '<span class="cursor">_</span>';
+      pad -= 1;
+      cursorPlaced = true;
+    }
+    out += span('b', ' |') + '  ' + body + ' '.repeat(Math.max(0, pad)) + '  ' + span('b', '|') + '\n';
+  }
+
+  out += span('b', ' |') + ' '.repeat(W) + span('b', '|') + '\n';
+  const rose = '@}->-,-`--';
+  const rosePad = W - rose.length - 2;
+  out += span('b', ' |') + ' '.repeat(Math.max(0, rosePad)) +
+         span('r', '@}') + span('g', '->-,-`--') + '  ' + span('b', '|') + '\n';
+  out += span('b', " '" + '-'.repeat(W) + "'") + '\n\n';
+
+  const btns = '[ read again ]   [ close ]';
+  out += ' '.repeat(Math.max(0, Math.floor((W + 3 - btns.length) / 2))) +
+         '<span class="btn" data-act="again">[ read again ]</span>   <span class="btn" data-act="close">[ close ]</span>';
+  card.innerHTML = out;
+}
+
+function colorDeco(s) {
+  return [...s].map(c => c === '@' ? `<span class="r">@</span>` : c === 'o' ? `<span class="y">o</span>` :
+                          c === '*' ? `<span class="b">*</span>` : c).join('');
+}
+
+envelope.addEventListener('click', openNote);
+card.addEventListener('click', e => {
+  const act = e.target.dataset && e.target.dataset.act;
+  if (act === 'close') return closeNote();
+  if (act === 'again') return openNote();
+  if (typeTimer) { // skip the typing
+    revealed = Infinity;
+    clearInterval(typeTimer); typeTimer = null;
+    revealed = cardLines.reduce((s, l) => s + l.length + 1, 0);
+    drawCard();
+  }
+});
+overlay.addEventListener('click', e => { if (e.target === overlay) closeNote(); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') closeNote(); });
+
+/* ===================================================================
+   Start
+   =================================================================== */
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    build(noteShown);
+    if (overlay.classList.contains('open')) { const r = revealed; openNote(); revealed = r; drawCard(); }
+  }, 200);
+});
+
+build(false);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
